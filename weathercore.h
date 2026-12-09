@@ -1,6 +1,7 @@
 #ifndef WEATHERCORE_H
 #define WEATHERCORE_H
 
+#include <functional>
 #include <string>
 #include <vector>
 #include <stdexcept>
@@ -42,6 +43,14 @@ public:
     double getLatitude() const { return m_latitude; }
     double getLongitude() const { return m_longitude; }
     bool isValid() const { return !m_cityName.empty(); }
+
+    // الاسم اللي بيتعرض للمستخدم: المدينة وبجانبها البلد
+    std::string getDisplayName() const
+    {
+        if (m_country.empty())
+            return m_cityName;
+        return m_cityName + ", " + m_country;
+    }
 
 private:
     std::string m_cityName;
@@ -105,21 +114,29 @@ private:
 };
 
 // ================= HourlyWeather =================
+// m_utcOffsetSeconds: فرق توقيت المدينة عن UTC زي ما بيجي من Open-Meteo،
+// عشان نعرف الساعة الحالية في المدينة نفسها مش في توقيت الجهاز
 class HourlyWeather
 {
 public:
     HourlyWeather() = default;
-    HourlyWeather(const std::string &time, double temperature, int weatherCode)
-        : m_time(time), m_temperature(temperature), m_weatherCode(weatherCode) {}
+    HourlyWeather(const std::string &time, double temperature, int weatherCode,
+                  int utcOffsetSeconds = 0)
+        : m_time(time), m_temperature(temperature), m_weatherCode(weatherCode),
+          m_utcOffsetSeconds(utcOffsetSeconds) {}
 
     std::string getTime() const { return m_time; }
     double getTemperature() const { return m_temperature; }
     int getWeatherCode() const { return m_weatherCode; }
+    int getUtcOffsetSeconds() const { return m_utcOffsetSeconds; }
+
+    void setUtcOffsetSeconds(int seconds) { m_utcOffsetSeconds = seconds; }
 
 private:
     std::string m_time;
     double m_temperature = 0.0;
     int m_weatherCode = 0;
+    int m_utcOffsetSeconds = 0;
 };
 
 // ================= UnitConverter =================
@@ -133,15 +150,76 @@ public:
 };
 
 // ================= WeatherService (abstract) =================
+// الواجهة المجردة: فيها النسخة المتزامنة (Synchronous) والنسخة غير المتزامنة
+// (Asynchronous). الـGUI بيستخدم الـAsync عشان الشاشة متتجمدش.
 class WeatherService
 {
 public:
+    using LocationCallback = std::function<void(std::vector<Location>)>;
+    using CurrentCallback = std::function<void(CurrentWeather)>;
+    using ForecastCallback = std::function<void(std::vector<ForecastDay>)>;
+    using HourlyCallback = std::function<void(std::vector<HourlyWeather>)>;
+    using ErrorCallback = std::function<void(std::string message, ErrorType type)>;
+
     virtual ~WeatherService() = default;
 
     virtual std::vector<Location> searchLocations(const std::string &cityName) = 0;
     virtual CurrentWeather getCurrentWeather(const Location &location) = 0;
     virtual std::vector<ForecastDay> getForecast(const Location &location, int days) = 0;
     virtual std::vector<HourlyWeather> getHourly(const Location &location, int hours) = 0;
+
+    // التنفيذ الافتراضي: بينفذ النسخة المتزامنة ويرجّع النتيجة في الكول باك
+    virtual void searchLocationsAsync(const std::string &cityName,
+                                      LocationCallback onSuccess, ErrorCallback onError)
+    {
+        try {
+            const std::vector<Location> places = searchLocations(cityName);
+            if (onSuccess) onSuccess(places);
+        } catch (const WeatherException &e) {
+            if (onError) onError(e.what(), e.getType());
+        } catch (const std::exception &e) {
+            if (onError) onError(e.what(), ErrorType::NETWORK);
+        }
+    }
+
+    virtual void getCurrentWeatherAsync(const Location &location,
+                                        CurrentCallback onSuccess, ErrorCallback onError)
+    {
+        try {
+            const CurrentWeather current = getCurrentWeather(location);
+            if (onSuccess) onSuccess(current);
+        } catch (const WeatherException &e) {
+            if (onError) onError(e.what(), e.getType());
+        } catch (const std::exception &e) {
+            if (onError) onError(e.what(), ErrorType::NETWORK);
+        }
+    }
+
+    virtual void getForecastAsync(const Location &location, int days,
+                                  ForecastCallback onSuccess, ErrorCallback onError)
+    {
+        try {
+            const std::vector<ForecastDay> forecast = getForecast(location, days);
+            if (onSuccess) onSuccess(forecast);
+        } catch (const WeatherException &e) {
+            if (onError) onError(e.what(), e.getType());
+        } catch (const std::exception &e) {
+            if (onError) onError(e.what(), ErrorType::NETWORK);
+        }
+    }
+
+    virtual void getHourlyAsync(const Location &location, int hours,
+                                HourlyCallback onSuccess, ErrorCallback onError)
+    {
+        try {
+            const std::vector<HourlyWeather> hourly = getHourly(location, hours);
+            if (onSuccess) onSuccess(hourly);
+        } catch (const WeatherException &e) {
+            if (onError) onError(e.what(), e.getType());
+        } catch (const std::exception &e) {
+            if (onError) onError(e.what(), ErrorType::NETWORK);
+        }
+    }
 };
 
 #endif // WEATHERCORE_H
