@@ -9,7 +9,9 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPaintEvent>
+#include <QProgressBar>
 #include <QRandomGenerator>
 #include <QRadialGradient>
 #include <QPainter>
@@ -21,6 +23,9 @@
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
+
+#include <functional>
+#include <memory>
 
 // شكل صغير يعبّر عن حالة الجو
 static QString weatherEmoji(int code)
@@ -124,12 +129,32 @@ private:
     QVector<QPointF> m_stars;
 };
 
-WeatherGUI::WeatherGUI(QWidget *parent)
-    : QMainWindow(parent),
-      m_service(std::make_unique<OpenMeteoService>())
+// حالة تحميل واحدة: بنجمع فيها الـ3 ردود (الحالي + التوقعات + الساعات)
+namespace {
+struct LoadState
 {
+    int remaining = 3;
+    bool failed = false;
+    CurrentWeather current;
+    std::vector<ForecastDay> forecast;
+    std::vector<HourlyWeather> hourly;
+};
+} // namespace
+
+WeatherGUI::WeatherGUI(QWidget *parent)
+    : WeatherGUI(std::make_unique<OpenMeteoService>(), parent)
+{
+}
+
+WeatherGUI::WeatherGUI(std::unique_ptr<WeatherService> service, QWidget *parent)
+    : QMainWindow(parent),
+      m_service(std::move(service))
+{
+    if (!m_service)
+        m_service = std::make_unique<OpenMeteoService>();
+
     setWindowTitle("Weather");
-    resize(470, 760);
+    resize(470, 820);
 
     auto *central = new StarWidget(this);
     auto *layout = new QVBoxLayout(central);
@@ -143,10 +168,30 @@ WeatherGUI::WeatherGUI(QWidget *parent)
     m_searchButton = new QPushButton("Search", central);
     m_unitButton = new QPushButton("°C / °F", central);
     m_unitButton->setObjectName("unitButton");
+    m_windUnitButton = new QPushButton("km/h", central);
+    m_windUnitButton->setObjectName("windUnitButton");
+    m_windUnitButton->setToolTip("Switch wind speed unit: km/h / mph");
     topRow->addWidget(m_searchEdit, 1);
     topRow->addWidget(m_searchButton);
     topRow->addWidget(m_unitButton);
+    topRow->addWidget(m_windUnitButton);
     layout->addLayout(topRow);
+
+    // قائمة المدن المطابقة للاسم اللي المستخدم كتبه
+    m_resultsList = new QListWidget(central);
+    m_resultsList->setObjectName("resultsList");
+    m_resultsList->setMaximumHeight(150);
+    m_resultsList->setVisible(false);
+    layout->addWidget(m_resultsList);
+
+    // شريط تحميل بيبان وقت أي طلب
+    m_progressBar = new QProgressBar(central);
+    m_progressBar->setObjectName("loadingBar");
+    m_progressBar->setRange(0, 0);
+    m_progressBar->setTextVisible(false);
+    m_progressBar->setFixedHeight(4);
+    m_progressBar->setVisible(false);
+    layout->addWidget(m_progressBar);
 
     m_errorLabel = new QLabel("", central);
     m_errorLabel->setObjectName("errorBanner");
@@ -181,6 +226,8 @@ WeatherGUI::WeatherGUI(QWidget *parent)
 
     auto *hourlyCard = new QFrame(central);
     hourlyCard->setObjectName("card");
+    hourlyCard->setVisible(false);
+    m_hourlyCard = hourlyCard;
     auto *hourlyCardLayout = new QVBoxLayout(hourlyCard);
     hourlyCardLayout->setContentsMargins(14, 12, 14, 12);
     hourlyCardLayout->setSpacing(8);
@@ -199,6 +246,8 @@ WeatherGUI::WeatherGUI(QWidget *parent)
 
     auto *card = new QFrame(central);
     card->setObjectName("card");
+    card->setVisible(false);
+    m_forecastCard = card;
     auto *cardLayout = new QVBoxLayout(card);
     cardLayout->setContentsMargins(14, 12, 14, 12);
     cardLayout->setSpacing(6);
@@ -248,7 +297,27 @@ WeatherGUI::WeatherGUI(QWidget *parent)
             font-weight: bold;
         }
         QPushButton:hover { background: rgba(255, 255, 255, 0.22); }
+        QPushButton:disabled { color: rgba(255, 255, 255, 0.45); }
         QPushButton#unitButton { color: #cfe0ff; }
+        QPushButton#windUnitButton { color: #cfe0ff; font-size: 11px; padding: 9px 10px; }
+        QListWidget#resultsList {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 10px;
+            color: #ffffff;
+            font-size: 13px;
+            padding: 4px;
+            outline: none;
+        }
+        QListWidget#resultsList::item { padding: 7px 8px; border-radius: 7px; }
+        QListWidget#resultsList::item:hover { background: rgba(255, 255, 255, 0.12); }
+        QListWidget#resultsList::item:selected { background: rgba(120, 170, 255, 0.45); }
+        QProgressBar#loadingBar {
+            background: rgba(255, 255, 255, 0.10);
+            border: none;
+            border-radius: 2px;
+        }
+        QProgressBar#loadingBar::chunk { background: rgba(120, 170, 255, 0.9); border-radius: 2px; }
         QFrame#card {
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid rgba(255, 255, 255, 0.09);
@@ -283,6 +352,11 @@ WeatherGUI::WeatherGUI(QWidget *parent)
     connect(m_searchButton, &QPushButton::clicked, this, &WeatherGUI::onSearchClicked);
     connect(m_searchEdit, &QLineEdit::returnPressed, this, &WeatherGUI::onSearchClicked);
     connect(m_unitButton, &QPushButton::clicked, this, &WeatherGUI::onUnitToggled);
+    connect(m_windUnitButton, &QPushButton::clicked, this, &WeatherGUI::onWindUnitToggled);
+    connect(m_resultsList, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem *) { onCityChosen(); });
+    connect(m_resultsList, &QListWidget::itemActivated, this,
+            [this](QListWidgetItem *) { onCityChosen(); });
 
     // أول ما البرنامج يفتح، بيجيب مدينة المستخدم على طول
     m_searchEdit->setText("Kafr El Sheikh");
@@ -291,6 +365,7 @@ WeatherGUI::WeatherGUI(QWidget *parent)
 
 WeatherGUI::~WeatherGUI() = default;
 
+// ================== البحث عن مدينة ==================
 void WeatherGUI::onSearchClicked()
 {
     const QString city = m_searchEdit->text().trimmed();
@@ -301,53 +376,188 @@ void WeatherGUI::onSearchClicked()
     searchCity(city);
 }
 
-void WeatherGUI::onUnitToggled()
-{
-    m_useFahrenheit = !m_useFahrenheit;
-    if (m_current.getCondition().empty())
-        return;
-    displayCurrentWeather(m_current);
-    displayHourly(m_hourly);
-    displayForecast(m_forecast);
-}
-
+// بيبعت طلب البحث، ولما الرد يوصل: مدينة واحدة -> نعرضها،
+// أكتر من مدينة -> نعرضهم في قائمة والمستخدم يختار
 void WeatherGUI::searchCity(const QString &cityName)
 {
-    m_statusLabel->setStyleSheet("");
-    m_statusLabel->setText("Loading...");
+    const int token = ++m_requestToken;
+
+    hideCityChoices();
     m_errorLabel->hide();
-    QApplication::setOverrideCursor(Qt::WaitCursor);
+    beginLoading("Searching for \"" + cityName + "\"...");
 
-    try {
-        const std::vector<Location> places = m_service->searchLocations(cityName.toStdString());
-        const Location place = places.front();
+    m_service->searchLocationsAsync(
+        cityName.toStdString(),
+        [this, token](std::vector<Location> places) {
+            if (token != m_requestToken)
+                return;                       // رد قديم، مش بنستخدمه
+            endLoading();
 
-        m_current = m_service->getCurrentWeather(place);
-        m_forecast = m_service->getForecast(place, 5);
-        m_hourly = m_service->getHourly(place, 12);
+            if (places.empty()) {
+                handleCityNotFound();
+                return;
+            }
+            if (places.size() == 1) {
+                loadWeatherFor(places.front());
+                return;
+            }
+            showCityChoices(places);
+        },
+        [this, token](std::string message, ErrorType type) {
+            if (token != m_requestToken)
+                return;
+            endLoading();
 
-        m_cityLabel->setText(QString::fromStdString(place.getCityName()));
+            if (type == ErrorType::NOT_FOUND) {
+                handleCityNotFound();
+                return;
+            }
+            clearWeatherData();
+            showError(QString::fromStdString(message));
+        });
+}
+
+void WeatherGUI::showCityChoices(const std::vector<Location> &places)
+{
+    m_choices = places;
+    m_resultsList->clear();
+
+    for (const Location &place : places) {
+        auto *item = new QListWidgetItem(QString::fromStdString(place.getDisplayName()),
+                                        m_resultsList);
+        item->setToolTip(QString::fromStdString(place.getDisplayName()));
+    }
+
+    m_resultsList->setCurrentRow(0);
+    m_resultsList->setVisible(true);
+    m_statusLabel->setText("More than one city matches - pick the one you mean.");
+}
+
+void WeatherGUI::hideCityChoices()
+{
+    m_resultsList->setVisible(false);
+    m_resultsList->clear();
+    m_choices.clear();
+}
+
+void WeatherGUI::onCityChosen()
+{
+    const int row = m_resultsList->currentRow();
+    if (row < 0 || row >= int(m_choices.size()))
+        return;
+
+    const Location place = m_choices[size_t(row)];
+    hideCityChoices();
+    m_searchEdit->setText(QString::fromStdString(place.getCityName()));
+    loadWeatherFor(place);
+}
+
+// بيجيب الطقس الحالي + التوقعات + الساعات لنفس المدينة
+void WeatherGUI::loadWeatherFor(const Location &place)
+{
+    const int token = ++m_requestToken;
+    m_selected = place;
+
+    clearWeatherData();                       // بيانات المدينة القديمة تتمسح فورًا
+    m_cityLabel->setText(QString::fromStdString(place.getDisplayName()));
+    beginLoading("Loading weather for "
+                 + QString::fromStdString(place.getDisplayName()) + "...");
+
+    auto state = std::make_shared<LoadState>();
+
+    std::function<void()> finish = [this, token, state]() {
+        if (token != m_requestToken || state->failed)
+            return;
+
+        endLoading();
+        m_current = state->current;
+        m_forecast = state->forecast;
+        m_hourly = state->hourly;
+
         displayCurrentWeather(m_current);
         displayHourly(m_hourly);
         displayForecast(m_forecast);
-        updateRecentSearches(place);
+        updateRecentSearches(m_selected);
 
         const QDateTime stamp = QDateTime::fromString(
             QString::fromStdString(m_current.getTimestamp()), Qt::ISODate);
         m_statusLabel->setText("Last updated: "
                                + (stamp.isValid() ? stamp.toString("HH:mm")
                                                   : QString::fromStdString(m_current.getTimestamp())));
-    }
-    catch (const WeatherException &error) {
-        showError(QString::fromStdString(error.what()));
-    }
-    catch (const std::exception &error) {
-        showError(QString::fromStdString(error.what()));
-    }
+    };
 
-    QApplication::restoreOverrideCursor();
+    auto fail = [this, token, state](std::string message, ErrorType type) {
+        if (token != m_requestToken || state->failed)
+            return;
+        state->failed = true;
+        endLoading();
+        clearWeatherData();
+
+        if (type == ErrorType::NOT_FOUND) {
+            handleCityNotFound();
+            return;
+        }
+        showError(QString::fromStdString(message));
+    };
+
+    m_service->getCurrentWeatherAsync(
+        place,
+        [this, token, state, finish](CurrentWeather current) {
+            if (token != m_requestToken || state->failed)
+                return;
+            state->current = current;
+            if (--state->remaining == 0)
+                finish();
+        },
+        fail);
+
+    m_service->getForecastAsync(
+        place, 5,
+        [this, token, state, finish](std::vector<ForecastDay> forecast) {
+            if (token != m_requestToken || state->failed)
+                return;
+            state->forecast = forecast;
+            if (--state->remaining == 0)
+                finish();
+        },
+        fail);
+
+    m_service->getHourlyAsync(
+        place, 12,
+        [this, token, state, finish](std::vector<HourlyWeather> hourly) {
+            if (token != m_requestToken || state->failed)
+                return;
+            state->hourly = hourly;
+            if (--state->remaining == 0)
+                finish();
+        },
+        fail);
 }
 
+// ================== تبديل الوحدات ==================
+void WeatherGUI::onUnitToggled()
+{
+    m_useFahrenheit = !m_useFahrenheit;
+    if (m_current.getCondition().empty())
+        return;
+
+    displayCurrentWeather(m_current);
+    displayHourly(m_hourly);
+    displayForecast(m_forecast);
+}
+
+// km/h <-> mph
+void WeatherGUI::onWindUnitToggled()
+{
+    m_useMph = !m_useMph;
+    m_windUnitButton->setText(m_useMph ? "mph" : "km/h");
+    if (m_current.getCondition().empty())
+        return;
+
+    displayCurrentWeather(m_current);
+}
+
+// ================== العرض ==================
 void WeatherGUI::displayCurrentWeather(const CurrentWeather &data)
 {
     double temperature = data.getTemperature();
@@ -360,11 +570,19 @@ void WeatherGUI::displayCurrentWeather(const CurrentWeather &data)
         unit = "°F";
     }
 
+    // سرعة الرياح بتتحول بالـUnitConverter حسب الوحدة المختارة
+    double wind = data.getWindSpeed();
+    QString windUnit = " km/h";
+    if (m_useMph) {
+        wind = UnitConverter::kmhToMph(wind);
+        windUnit = " mph";
+    }
+
     m_tempLabel->setText(QString::number(temperature, 'f', 0) + "°");
     m_conditionLabel->setText(weatherEmoji(data.getWeatherCode()) + "  "
                               + QString::fromStdString(data.getCondition()));
     m_metricsLabel->setText("Humidity " + QString::number(data.getHumidity()) + "%    ·    Wind "
-                            + QString::number(data.getWindSpeed(), 'f', 0) + " km/h    ·    Feels "
+                            + QString::number(wind, 'f', 0) + windUnit + "    ·    Feels "
                             + QString::number(feelsLike, 'f', 0) + unit);
 
     if (!m_forecast.empty()) {
@@ -397,22 +615,34 @@ void WeatherGUI::clearHourlyColumns()
     }
 }
 
+// Hourly: بنحدد الساعة الحالية بتوقيت المدينة اللي جاية من Open-Meteo
+// (utc_offset_seconds) مش بتوقيت الجهاز
 void WeatherGUI::displayHourly(const std::vector<HourlyWeather> &data)
 {
     clearHourlyColumns();
+    if (data.empty())
+        return;
 
-    const QDateTime now = QDateTime::currentDateTime();
-    const QDateTime thisHour(now.date(), QTime(now.time().hour(), 0));
+    if (m_hourlyCard)
+        m_hourlyCard->setVisible(true);
+
+    const int utcOffsetSeconds = data.front().getUtcOffsetSeconds();
+    const QDateTime cityNow = QDateTime::currentDateTimeUtc().addSecs(utcOffsetSeconds);
+    const QDateTime thisHour(cityNow.date(), QTime(cityNow.time().hour(), 0));
 
     int startIndex = 0;
+    bool foundCurrentHour = false;
     for (int i = 0; i < int(data.size()); ++i) {
         const QDateTime stamp = QDateTime::fromString(
             QString::fromStdString(data[size_t(i)].getTime()), Qt::ISODate);
         if (stamp.isValid() && stamp >= thisHour) {
             startIndex = i;
+            foundCurrentHour = true;
             break;
         }
     }
+    if (!foundCurrentHour)
+        startIndex = qMax(0, int(data.size()) - 6);
 
     const int count = qMin(6, int(data.size()) - startIndex);
     for (int i = 0; i < count; ++i) {
@@ -456,10 +686,11 @@ void WeatherGUI::displayHourly(const std::vector<HourlyWeather> &data)
 void WeatherGUI::displayForecast(const std::vector<ForecastDay> &data)
 {
     clearForecastRows();
+    if (data.empty())
+        return;
 
-    QString unit = "°C";
-    if (m_useFahrenheit)
-        unit = "°F";
+    if (m_forecastCard)
+        m_forecastCard->setVisible(true);
 
     double weekLow = 100.0;
     double weekHigh = -100.0;
@@ -518,6 +749,53 @@ void WeatherGUI::displayForecast(const std::vector<ForecastDay> &data)
     }
 }
 
+// ================== حالات الواجهة ==================
+// بتمسح كل بيانات المدينة القديمة من الشاشة
+void WeatherGUI::clearWeatherData()
+{
+    m_current = CurrentWeather();
+    m_forecast.clear();
+    m_hourly.clear();
+
+    m_cityLabel->clear();
+    m_tempLabel->clear();
+    m_conditionLabel->clear();
+    m_highLowLabel->clear();
+    m_metricsLabel->clear();
+
+    clearForecastRows();
+    clearHourlyColumns();
+
+    if (m_hourlyCard)
+        m_hourlyCard->setVisible(false);
+    if (m_forecastCard)
+        m_forecastCard->setVisible(false);
+}
+
+// البحث فشل: نمسح كل حاجة ونقول للمستخدم يكتب اسم صح
+void WeatherGUI::handleCityNotFound()
+{
+    clearWeatherData();
+    hideCityChoices();
+    showError("City not found. Please enter a valid city name.");
+    m_searchEdit->setFocus();
+    m_searchEdit->selectAll();
+}
+
+void WeatherGUI::beginLoading(const QString &message)
+{
+    m_progressBar->setVisible(true);
+    m_searchButton->setEnabled(false);
+    m_statusLabel->setStyleSheet("");
+    m_statusLabel->setText(message);
+}
+
+void WeatherGUI::endLoading()
+{
+    m_progressBar->setVisible(false);
+    m_searchButton->setEnabled(true);
+}
+
 void WeatherGUI::showError(const QString &message)
 {
     m_errorLabel->setText("⚠  " + message);
@@ -529,7 +807,7 @@ void WeatherGUI::showError(const QString &message)
 void WeatherGUI::updateRecentSearches(const Location &location)
 {
     for (auto it = m_recentSearches.begin(); it != m_recentSearches.end(); ++it) {
-        if (it->getCityName() == location.getCityName()) {
+        if (it->getDisplayName() == location.getDisplayName()) {
             m_recentSearches.erase(it);
             break;
         }
@@ -540,6 +818,6 @@ void WeatherGUI::updateRecentSearches(const Location &location)
 
     QStringList names;
     for (const Location &loc : m_recentSearches)
-        names << QString::fromStdString(loc.getCityName());
+        names << QString::fromStdString(loc.getDisplayName());
     m_recentLabel->setText("Recent: " + names.join("   "));
 }
