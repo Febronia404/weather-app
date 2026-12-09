@@ -22,7 +22,7 @@ This started as my OOP course project: a desktop weather application, with the c
 
 A city with more than one match:
 
-![City picker](docs/screenshot-city-list.png)
+![City picker](docs/screenshot-city-picker.png)
 
 A city that does not exist (previous data cleared):
 
