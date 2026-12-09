@@ -25,3 +25,19 @@ set_target_properties(WeatherApp PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
 )
+
+# برنامج الاختبار (اختياري): cmake .. -DWEATHERAPP_BUILD_TESTS=ON
+option(WEATHERAPP_BUILD_TESTS "Build the Weather App test program" OFF)
+
+if(WEATHERAPP_BUILD_TESTS)
+    qt_add_executable(WeatherAppTests
+        tests/test_weatherapp.cpp
+        weathercore.h
+        MockWeatherService.h
+        OpenMeteoService.h
+        OpenMeteoService.cpp
+        WeatherGUI.h
+        WeatherGUI.cpp
+    )
+    target_link_libraries(WeatherAppTests PRIVATE Qt6::Widgets Qt6::Network)
+endif()
