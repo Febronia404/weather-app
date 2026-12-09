@@ -1,72 +1,72 @@
 <h1 align="center">Weather App</h1>
 
-<p align="center"><em>تطبيق طقس صغير على ويندوز: تكتبي اسم المدينة، تشوفي الجو الحالي، والـ5 أيام الجاية، والطقس ساعة بساعة.</em></p>
+<p align="center"><em>A small Windows weather app: type a city, see the current conditions, the next 5 days, and the weather hour by hour.</em></p>
 
-![الجو الحالي](docs/screenshot-success.png)
+![Current conditions](docs/screenshot-success.png)
 
-## ليه عملته
+## Why I built it
 
-كان مشروع مادة الـOOP: المطلوب تطبيق سطح مكتب للطقس، بكود C++ منظّم بالكلاسات والوراثة. بدل ما يبقى تطبيق بيتاع داتا ثابتة، خليته بيكلم Open-Meteo الحقيقي (مجاني ومش محتاج API key)، فبقى بيفتح على المدينة بتاعتي ويجيب الجو الفعلي.
+This started as my OOP course project: a desktop weather application, with the code organised into classes and inheritance. Instead of leaving it on fixed demo data, I pointed it at the real Open-Meteo API (free, no API key), so it opens on my own city and shows actual weather.
 
-## بتعمل إيه
+## What it does
 
-- **بحث عن مدينة**: تكتبي الاسم، تطلعلك لستة بالمدن المطابقة ومعاها البلد (`Cairo, Egypt` / `Cairo, United States`) وتختاري اللي تقصديها.
-- **الجو الحالي**: الحرارة، حالة الجو، الرطوبة، سرعة الرياح، وإحساس الحرارة.
-- **5-Day Forecast**: أعلى وأقل حرارة لكل يوم، ومعاها شريط بيوضح مدى الحرارة بالنسبة للأسبوع.
-- **ساعة بساعة**: 6 ساعات جاية، وأول عمود مكتوب عليه `Now`، وكل التوقيتات بتوقيت المدينة نفسها.
-- **تبديل الوحدات**: °C/°F، و km/h/mph.
-- **مدينة غلط**: رسالة حمراء واضحة، وكل بيانات المدينة القديمة تتمسح على طول.
-- **الواجهة مش بتتجمد**: كل الطلبات Asynchronous، وفيه شريط تحميل وقت الجلب، ورسائل واضحة لو النت قطع أو الطلب خد وقت.
+- **City search**: type a name and you get a list of matching cities with their country next to each one (`Cairo, Egypt` / `Cairo, United States`). You pick the one you meant; nothing is picked for you.
+- **Current conditions**: temperature, condition, humidity, wind speed and feels-like.
+- **5-day forecast**: high and low per day, with a small bar showing where that day sits in the week's range.
+- **Hour by hour**: the next 6 hours, with the first column marked `Now`, and every time in the city's own timezone rather than the laptop's clock.
+- **Unit switching**: °C/°F and km/h/mph, both converted through `UnitConverter`.
+- **Wrong city**: a clear red message, and every piece of the previous city's data is cleared immediately.
+- **The window never freezes**: all network calls are asynchronous, there is a loading bar while fetching, and clear messages when the connection drops or a request times out.
 
-## صور
+## Screenshots
 
-مدينة ليها أكتر من نتيجة:
+A city with more than one match:
 
-![قائمة المدن](docs/screenshot-city-list.png)
+![City picker](docs/screenshot-city-list.png)
 
-مدينة غير موجودة (والبيانات القديمة اتمسحت):
+A city that does not exist (previous data cleared):
 
-![رسالة الخطأ](docs/screenshot-error.png)
+![Error banner](docs/screenshot-error.png)
 
-## إزاي اتبنى
+## How it's built
 
-C++17 مع Qt 6 (Widgets + Network)، والمشروع كله على CMake.
+C++17 with Qt 6 (Widgets + Network), built with CMake.
 
-| الملف | بيعمل إيه |
+| File | What it does |
 | --- | --- |
-| `weathercore.h` | الموديل: `Location`, `CurrentWeather`, `ForecastDay`, `HourlyWeather`, `UnitConverter`, والـ`WeatherService` المجردة |
-| `MockWeatherService.h` | خدمة وهمية ببيانات ثابتة، بتشتغل من غير نت (للتجربة والاختبار) |
-| `OpenMeteoService.h/.cpp` | الخدمة الحقيقية: طلبات Async لـOpen-Meteo، Timeout، وقراءة الـJSON |
-| `WeatherGUI.h/.cpp` | الواجهة: البحث، القائمة، العرض، الوحدات، وحالات التحميل والخطأ |
-| `main.cpp` | نقطة البداية |
-| `tests/test_weatherapp.cpp` | برنامج اختبار بيغطي حالات البحث والأخطاء والوحدات |
-| `docs/` | صور الشاشات والـUML |
+| `weathercore.h` | The model: `Location`, `CurrentWeather`, `ForecastDay`, `HourlyWeather`, `UnitConverter`, and the abstract `WeatherService` |
+| `MockWeatherService.h` | A fake service with fixed data, works offline (for demos and tests) |
+| `OpenMeteoService.h/.cpp` | The real service: async requests to Open-Meteo, timeouts, JSON parsing |
+| `WeatherGUI.h/.cpp` | The interface: search, city list, display, units, loading and error states |
+| `main.cpp` | Entry point |
+| `tests/test_weatherapp.cpp` | A test program covering search, error and unit cases |
+| `docs/` | Screenshots and the UML |
 
-### الـOOP في سطور
+### The OOP side, in a few lines
 
-- `WeatherService` كلاس مجرد (abstract) فيه العمليات الأساسية `searchLocations` و`getCurrentWeather` و`getForecast` و`getHourly`، وكلها `pure virtual`، ومعاها نسخ Async بتنفيذ افتراضي.
-- `OpenMeteoService` و`MockWeatherService` بيورثوا منه ويحققوا نفس العمليات بطريقتين مختلفتين — ده الـpolymorphism: الواجهة بتكلم `WeatherService` ومش عارفة مين اللي بينفذ.
-- البيانات في كلاسات مستقلة (`Location`, `CurrentWeather`, `ForecastDay`, `HourlyWeather`) وكلها `private` مع getters — encapsulation.
-- `WeatherException` وارث من `std::runtime_error` وشايل نوع الخطأ (`ErrorType`)، فالواجهة بتفرّق بين "مدينة مش موجودة" و"النت قطع".
-- `UnitConverter` كلاس بستاتيك methods لتحويل الوحدات.
+- `WeatherService` is an abstract class holding the core operations (`searchLocations`, `getCurrentWeather`, `getForecast`, `getHourly`) as pure virtual, plus asynchronous versions with a default implementation.
+- `OpenMeteoService` and `MockWeatherService` both inherit from it and implement the same operations two different ways. That is the polymorphism: the interface talks to `WeatherService` and never needs to know which implementation is behind it.
+- The data lives in separate classes (`Location`, `CurrentWeather`, `ForecastDay`, `HourlyWeather`), all private members with getters, which is the encapsulation part.
+- `WeatherException` inherits from `std::runtime_error` and carries an `ErrorType`, so the interface can tell "city not found" apart from "the network is down".
+- `UnitConverter` is a small class of static methods for the unit conversions.
 
-الرسم الكامل: [docs/uml-final.png](docs/uml-final.png) (وفيه [نسخة PDF](docs/uml-final.pdf) للتكبير والطباعة).
+Full diagram: [docs/uml-final.png](docs/uml-final.png), with a [PDF version](docs/uml-final.pdf) for zooming and printing.
 
-## إزاي تفتحيه وتشغليه
+## Open and run it
 
-1. نزّلي المشروع (Code ← Download ZIP) وفكّيه.
-2. افتحي Qt Creator ← **File ← Open File or Project** ← اختاري `CMakeLists.txt`.
-3. اختاري الـKit: **Desktop Qt 6.12.1 MinGW 64-bit**، وبعدها **Configure Project**.
-4. دوسي على المثلث الأخضر (Run). التطبيق بيفتح على مدينة افتراضية، وغيّريها من خانة البحث.
+1. Download the project (Code, then Download ZIP) and extract it.
+2. Open Qt Creator, then **File → Open File or Project**, and pick `CMakeLists.txt`.
+3. Choose the kit **Desktop Qt 6.12.1 MinGW 64-bit**, then **Configure Project**.
+4. Press the green Run button. The app opens on a default city; change it from the search box.
 
-من غير Qt Creator:
+Without Qt Creator:
 
 ```
 cmake -S . -B build
 cmake --build build
 ```
 
-### الاختبارات (اختياري)
+### Tests (optional)
 
 ```
 cmake -S . -B build -DWEATHERAPP_BUILD_TESTS=ON
@@ -74,12 +74,12 @@ cmake --build build
 ./build/WeatherAppTests
 ```
 
-## حاجات لازم تعرفيها
+## Things worth knowing
 
-- التطبيق محتاج إنترنت عشان يجيب البيانات؛ من غير نت بيطلع رسالة واضحة ومش بيعرض داتا قديمة.
-- البيانات من [Open-Meteo](https://open-meteo.com/) — مجاني ومفتوح، ومش محتاج مفتاح.
-- `MockWeatherService` مش مستخدم في التطبيق نفسه، موجود للعرض في الورقة والاختبارات.
+- The app needs an internet connection for its data; offline it shows a clear message and never displays stale numbers as if they were new.
+- Weather data comes from [Open-Meteo](https://open-meteo.com/), which is free and open and needs no key.
+- `MockWeatherService` is not used by the app itself; it exists for the write-up and the tests.
 
-## مين ورا ده
+## Who's behind it
 
-طالبة سنة تانية ذكاء اصطناعي، بحب أعمل أدوات صغيرة لنفسي بدل ما أستنى حد يعملها. ده واحد منهم.
+A second-year AI student who likes building small tools for herself instead of waiting for someone else to build them. This is one of them.
